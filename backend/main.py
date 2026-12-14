@@ -1,12 +1,13 @@
-import re
 from fastapi import FastAPI
 from pydantic import BaseModel
+from genai_module.action_processor import process_action
+from genai_module.explanation_processor import generate_simulation_explanation
 
 app = FastAPI()
 
 START_STATE = {"x": 0, "y": 0, "direction": "north", "holding": None}
-state = START_STATE.copy()   # where the robot is now
-history = []                 # old actions
+state = START_STATE.copy()
+history = []
 
 DIRECTIONS = ["north", "east", "south", "west"]
 MOVES = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0)}
@@ -14,29 +15,10 @@ MOVES = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0)}
 class ActionRequest(BaseModel):
     instruction: str
 
-# Temporary "AI". Member 2's process_action() will replace it.
-def dummy_ai(text):
-    text = text.lower()
-    number = re.search(r"\d+", text)
-    distance = int(number.group()) if number else 1
-    if "forward" in text:
-        return {"valid": True, "action": "MOVE_FORWARD", "parameters": {"distance": distance}}
-    if "back" in text:
-        return {"valid": True, "action": "MOVE_BACKWARD", "parameters": {"distance": distance}}
-    if "left" in text:
-        return {"valid": True, "action": "TURN_LEFT", "parameters": {}}
-    if "right" in text:
-        return {"valid": True, "action": "TURN_RIGHT", "parameters": {}}
-    if "pick" in text:
-        return {"valid": True, "action": "PICK_OBJECT", "parameters": {"object": "box"}}
-    if "stop" in text:
-        return {"valid": True, "action": "STOP", "parameters": {}}
-    return {"valid": False, "action": None, "parameters": {}}
-
 # Temporary simulation. Member 1's code will replace it.
 def simulate(action, parameters):
     if action in ["MOVE_FORWARD", "MOVE_BACKWARD"]:
-        steps = parameters.get("distance", 1)
+        steps = parameters["distance"]
         if action == "MOVE_BACKWARD":
             steps = -steps
         move_x, move_y = MOVES[state["direction"]]
@@ -47,7 +29,7 @@ def simulate(action, parameters):
         position = DIRECTIONS.index(state["direction"])
         state["direction"] = DIRECTIONS[(position + turn) % 4]
     elif action == "PICK_OBJECT":
-        state["holding"] = parameters.get("object", "object")
+        state["holding"] = parameters["object_name"]
 
 @app.get("/")
 def home():
@@ -55,15 +37,23 @@ def home():
 
 @app.post("/action")
 def do_action(request: ActionRequest):
-    result = dummy_ai(request.instruction)
+    result = process_action(request.instruction, history[-5:])
     if not result["valid"]:
-        return {"success": False, "message": "I did not understand the instruction."}
+        return {"success": False, "message": result["explanation"]}
+
+    before = state.copy()
     simulate(result["action"], result["parameters"])
     history.append({"instruction": request.instruction,
                     "action": result["action"],
                     "parameters": result["parameters"]})
+
+    explanation = generate_simulation_explanation(
+        result["action"], result["parameters"],
+        f"State before: {before}. State after: {state}")
+
     return {"success": True, "action": result["action"],
-            "parameters": result["parameters"], "state": state}
+            "parameters": result["parameters"], "state": state,
+            "explanation": explanation}
 
 @app.get("/state")
 def get_state():
