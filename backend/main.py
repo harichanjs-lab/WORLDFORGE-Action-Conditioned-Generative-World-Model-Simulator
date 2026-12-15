@@ -16,6 +16,7 @@ class ActionRequest(BaseModel):
     instruction: str
 
 # Temporary simulation. Member 1's code will replace it.
+# It returns None if all is fine, or an error message.
 def simulate(action, parameters):
     if action in ["MOVE_FORWARD", "MOVE_BACKWARD"]:
         steps = parameters["distance"]
@@ -29,7 +30,14 @@ def simulate(action, parameters):
         position = DIRECTIONS.index(state["direction"])
         state["direction"] = DIRECTIONS[(position + turn) % 4]
     elif action == "PICK_OBJECT":
+        if state["holding"] is not None:
+            return "The robot is already holding an object."
         state["holding"] = parameters["object_name"]
+    elif action == "DROP_OBJECT":
+        if state["holding"] is None:
+            return "The robot is not holding an object."
+        state["holding"] = None
+    return None
 
 @app.get("/")
 def home():
@@ -37,16 +45,22 @@ def home():
 
 @app.post("/action")
 def do_action(request: ActionRequest):
+    # 1. AI understands the instruction
     result = process_action(request.instruction, history[-5:])
     if not result["valid"]:
         return {"success": False, "message": result["explanation"]}
 
+    # 2. Simulation changes the state
     before = state.copy()
-    simulate(result["action"], result["parameters"])
+    error = simulate(result["action"], result["parameters"])
+    if error:
+        return {"success": False, "message": error}
+
     history.append({"instruction": request.instruction,
                     "action": result["action"],
                     "parameters": result["parameters"]})
 
+    # 3. AI explains what happened
     explanation = generate_simulation_explanation(
         result["action"], result["parameters"],
         f"State before: {before}. State after: {state}")
