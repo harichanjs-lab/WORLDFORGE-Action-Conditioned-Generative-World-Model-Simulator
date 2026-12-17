@@ -3,16 +3,15 @@ import time
 from genai_module.gemini_client import client
 from genai_module.prompts import build_prediction_prompt
 
-
 ALLOWED_ACTIONS = {
     "MOVE_FORWARD",
     "MOVE_BACKWARD",
     "TURN_LEFT",
     "TURN_RIGHT",
     "PICK_OBJECT",
+    "DROP_OBJECT",
     "STOP"
 }
-
 
 def predict_environment_changes(action: str, parameters: dict) -> str:
     """Predict possible environmental changes from a simulation action."""

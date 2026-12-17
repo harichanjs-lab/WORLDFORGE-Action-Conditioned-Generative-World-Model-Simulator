@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from genai_module.action_processor import process_action
 from genai_module.explanation_processor import generate_simulation_explanation
+from genai_module.prediction_processor import predict_environment_changes
 from state_manager import apply_action   # Member 1's simulation
 
 app = FastAPI()
@@ -26,7 +27,7 @@ def do_action(request: ActionRequest):
         return {"success": False, "message": "Please enter an instruction."}
 
     # 1. AI understands the instruction
-    result = process_action(request.instruction, history[-5:])
+    result = process_action(request.instruction, history[-5:], current_state=state)
     if not result["valid"]:
         return {"success": False, "message": result["explanation"]}
 
@@ -46,9 +47,18 @@ def do_action(request: ActionRequest):
         result["action"], result["parameters"],
         f"State before: {before}. State after: {state}")
 
+    # 4. AI predicts environment changes.
+    # If this fails, the action is NOT undone.
+    try:
+        prediction_text = predict_environment_changes(
+            result["action"], result["parameters"])
+    except Exception as error:
+        prediction_text = f"Prediction failed: {error}"
+
     return {"success": True, "action": result["action"],
             "parameters": result["parameters"], "state": state,
-            "explanation": explanation, "prediction": {}}
+            "explanation": explanation,
+            "prediction": {"text": prediction_text}}
 
 @app.get("/state")
 def get_state():
