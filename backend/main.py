@@ -2,42 +2,17 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from genai_module.action_processor import process_action
 from genai_module.explanation_processor import generate_simulation_explanation
+from state_manager import apply_action   # Member 1's simulation
 
 app = FastAPI()
 
-START_STATE = {"x": 0, "y": 0, "direction": "north", "holding": None}
+START_STATE = {"x": 0, "y": 0, "direction": "NORTH", "holding": None}
 state = START_STATE.copy()
 history = []
 
-DIRECTIONS = ["north", "east", "south", "west"]
-MOVES = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0)}
-
 class ActionRequest(BaseModel):
     instruction: str
-
-# Temporary simulation. Member 1's code will replace it.
-# It returns None if all is fine, or an error message.
-def simulate(action, parameters):
-    if action in ["MOVE_FORWARD", "MOVE_BACKWARD"]:
-        steps = parameters["distance"]
-        if action == "MOVE_BACKWARD":
-            steps = -steps
-        move_x, move_y = MOVES[state["direction"]]
-        state["x"] += move_x * steps
-        state["y"] += move_y * steps
-    elif action in ["TURN_LEFT", "TURN_RIGHT"]:
-        turn = -1 if action == "TURN_LEFT" else 1
-        position = DIRECTIONS.index(state["direction"])
-        state["direction"] = DIRECTIONS[(position + turn) % 4]
-    elif action == "PICK_OBJECT":
-        if state["holding"] is not None:
-            return "The robot is already holding an object."
-        state["holding"] = parameters["object_name"]
-    elif action == "DROP_OBJECT":
-        if state["holding"] is None:
-            return "The robot is not holding an object."
-        state["holding"] = None
-    return None
+    image_path: str | None = None   # sent by the screen (frontend)
 
 @app.get("/")
 def home():
@@ -45,16 +20,22 @@ def home():
 
 @app.post("/action")
 def do_action(request: ActionRequest):
+    global state
+
+    if not request.instruction.strip():
+        return {"success": False, "message": "Please enter an instruction."}
+
     # 1. AI understands the instruction
     result = process_action(request.instruction, history[-5:])
     if not result["valid"]:
         return {"success": False, "message": result["explanation"]}
 
-    # 2. Simulation changes the state
+    # 2. Member 1's simulation changes the state
     before = state.copy()
-    error = simulate(result["action"], result["parameters"])
-    if error:
-        return {"success": False, "message": error}
+    try:
+        state = apply_action(state, result["action"], result["parameters"])
+    except ValueError as error:
+        return {"success": False, "message": str(error)}
 
     history.append({"instruction": request.instruction,
                     "action": result["action"],
@@ -67,7 +48,7 @@ def do_action(request: ActionRequest):
 
     return {"success": True, "action": result["action"],
             "parameters": result["parameters"], "state": state,
-            "explanation": explanation}
+            "explanation": explanation, "prediction": {}}
 
 @app.get("/state")
 def get_state():
@@ -79,6 +60,7 @@ def get_history():
 
 @app.post("/reset")
 def reset():
-    state.update(START_STATE)
+    global state
+    state = START_STATE.copy()
     history.clear()
     return {"success": True, "state": state}
