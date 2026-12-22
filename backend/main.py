@@ -12,7 +12,8 @@ app = FastAPI()
 START_STATE = {"x": 0, "y": 0, "direction": "NORTH", "holding": None}
 state = START_STATE.copy()
 history = []
-state_lock = threading.Lock()   # only one request changes the state at a time
+state_lock = threading.Lock()    # only one request changes the state at a time
+action_lock = threading.Lock()   # POST /action requests wait for each other
 
 ALLOWED_ACTIONS = ["MOVE_FORWARD", "MOVE_BACKWARD", "TURN_LEFT", "TURN_RIGHT",
                    "PICK_OBJECT", "DROP_OBJECT", "STOP"]
@@ -35,6 +36,13 @@ def home():
 
 @app.post("/action")
 def do_action(request: ActionRequest):
+    # One /action request at a time, so each AI call uses the latest
+    # state and action history.
+    with action_lock:
+        return run_action(request)
+
+
+def run_action(request: ActionRequest):
     global state
     started = time.perf_counter()
 
@@ -62,9 +70,13 @@ def do_action(request: ActionRequest):
         after = state.copy()
 
     # 3. AI explains what happened
-    explanation = generate_simulation_explanation(
-        result["action"], result["parameters"],
-        f"State before: {before}. State after: {after}")
+    # If this fails, the action is NOT undone.
+    try:
+        explanation = generate_simulation_explanation(
+            result["action"], result["parameters"],
+            f"State before: {before}. State after: {after}")
+    except Exception as error:
+        explanation = f"Explanation failed: {error}"
 
     # 4. AI predicts environment changes.
     # If this fails, the action is NOT undone.
