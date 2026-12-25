@@ -36,7 +36,7 @@ Open http://127.0.0.1:8000/docs to test the APIs.
 | GET /state | Current robot state |
 | GET /history | Old actions |
 | POST /reset | Start again |
-
+| WebSocket /ws | Real-time channel. Send {"action": "TURN_LEFT"} and get the same answer as /step. This is a WebSocket, not WebRTC |
 Example for POST /action:
 
     {"instruction": "Move forward by 2 steps"}

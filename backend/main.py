@@ -1,6 +1,6 @@
 import threading
 import time
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from genai_module.action_processor import process_action
 from genai_module.explanation_processor import generate_simulation_explanation
@@ -157,3 +157,23 @@ def reset():
         history.clear()
         observation = state.copy()
     return {"success": True, "observation": observation, "state": observation}
+
+
+@app.websocket("/ws")
+async def websocket_step(websocket: WebSocket):
+    """Real-time channel. The screen keeps ONE connection open and sends
+    actions like {"action": "TURN_LEFT"}. Each answer is the same as /step."""
+    await websocket.accept()
+    try:
+        while True:
+            message = await websocket.receive_json()
+            try:
+                request = StepRequest(**message)
+            except Exception:
+                await websocket.send_json(
+                    {"success": False,
+                     "message": 'Send JSON like {"action": "TURN_LEFT"}'})
+                continue
+            await websocket.send_json(step(request))
+    except WebSocketDisconnect:
+        pass

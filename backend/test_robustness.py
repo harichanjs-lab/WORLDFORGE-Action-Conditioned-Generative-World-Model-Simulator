@@ -71,5 +71,60 @@ check("Two requests: the second AI call sees the updated state",
 check("Two requests: final state is y = -2", client.get("/state").json()["y"] == -2)
 check("Two requests: history has 2 actions", len(client.get("/history").json()) == 2)
 
+# ---- Test 3: /step while /action is waiting for the AI ----
+def thinking_ai(instruction, action_history, current_state=None):
+    time.sleep(0.5)   # Gemini is slow
+    return {"valid": True, "action": "MOVE_FORWARD",
+            "parameters": {"distance": 5}, "explanation": ""}
+
+
+def run_slow_action(store):
+    store["answer"] = TestClient(main.app).post(
+        "/action", json={"instruction": "move"}).json()
+
+
+client.post("/reset")
+store = {}
+with patch.object(main, "process_action", thinking_ai), \
+     patch.object(main, "generate_simulation_explanation", lambda *a, **k: "ok"), \
+     patch.object(main, "predict_environment_changes", lambda *a, **k: "ok"):
+    worker = threading.Thread(target=run_slow_action, args=(store,))
+    worker.start()
+    time.sleep(0.1)
+    client.post("/step", json={"action": "TURN_LEFT"})   # changes the state now
+    worker.join()
+
+check("/step during /action: the old AI answer is not used",
+      store["answer"]["success"] is False and "changed" in store["answer"]["message"])
+check("/step during /action: only the /step change is in the state",
+      client.get("/state").json() == {"x": 0, "y": 0, "direction": "WEST", "holding": None})
+
+# ---- Test 4: /reset while /action is waiting for the AI ----
+client.post("/reset")
+client.post("/step", json={"action": "MOVE_FORWARD", "parameters": {"distance": 1}})
+store = {}
+with patch.object(main, "process_action", thinking_ai), \
+     patch.object(main, "generate_simulation_explanation", lambda *a, **k: "ok"), \
+     patch.object(main, "predict_environment_changes", lambda *a, **k: "ok"):
+    worker = threading.Thread(target=run_slow_action, args=(store,))
+    worker.start()
+    time.sleep(0.1)
+    client.post("/reset")
+    worker.join()
+
+check("/reset during /action: the action is not applied",
+      store["answer"]["success"] is False)
+check("/reset during /action: the state stays at the start",
+      client.get("/state").json() == {"x": 0, "y": 0, "direction": "NORTH", "holding": None})
+check("/reset during /action: history stays empty", client.get("/history").json() == [])
+
+# ---- Test 5: a normal /action still works after all this ----
+client.post("/reset")
+with patch.object(main, "process_action", lambda *a, **k: {"valid": True, "action": "STOP", "parameters": {}, "explanation": ""}), \
+     patch.object(main, "generate_simulation_explanation", lambda *a, **k: "ok"), \
+     patch.object(main, "predict_environment_changes", lambda *a, **k: "ok"):
+    answer = client.post("/action", json={"instruction": "stop"}).json()
+check("Normal /action still works", answer["success"] is True)
+
 print()
 print(f"Result: {passed} passed, {failed} failed")
